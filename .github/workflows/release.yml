@@ -230,3 +230,65 @@ jobs:
           files: |
             ${{ env.NAME }}
             ${{ env.NAME }}.sha256
+
+  # Legacy .deb: the glibc 2.31 binary above, packaged from
+  # packaging/deb-legacy.toml so apt brings its libraries (libxdo3 is not on a
+  # stock Ubuntu 20.04 desktop). Version <version>-1~glibc2.31 ranks below the
+  # normal <version>-1, and the file is named ..._<version>-1-glibc2.31_amd64.deb,
+  # which the suite installer picks only on hosts with glibc older than 2.34.
+  # The packaging action's debian:trixie test does not apply to a legacy
+  # package; it is install-tested on ubuntu:20.04 here instead.
+  package-legacy-deb:
+    needs: [create-release, build-legacy-glibc]
+    permissions:
+      contents: write
+    runs-on: ubuntu-22.04
+    env:
+      NAME: tetron-systray-linux-x86_64-glibc2.31
+      TAG: ${{ needs.create-release.outputs.tag }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the legacy binary
+        run: |
+          gh release download "$TAG" -p "$NAME" -p "$NAME.sha256"
+          sha256sum -c "$NAME.sha256"
+
+      - name: Build .deb
+        id: deb
+        uses: tetronos/tetron-packaging@87d8405791a0e679af6deb720fe932410f38feb5
+        with:
+          binary: ${{ env.NAME }}
+          deb-toml: packaging/deb-legacy.toml
+          version: ${{ env.TAG }}
+          revision: "1~glibc2.31"
+          arch: amd64
+          maintainer: ${{ vars.DEB_MAINTAINER }}
+          test: "false"
+
+      - name: Name and checksum
+        id: legacy
+        run: |
+          out="deb-out/tetron-systray_${TAG#v}-1-glibc2.31_amd64.deb"
+          mv "${{ steps.deb.outputs.deb }}" "$out"
+          (cd deb-out && sha256sum "${out##*/}" > "${out##*/}.sha256")
+          echo "deb=$out" >> "$GITHUB_OUTPUT"
+
+      - name: Install test on Ubuntu 20.04
+        run: |
+          docker run --rm -e DEBIAN_FRONTEND=noninteractive -v "$PWD/deb-out:/d:ro" ubuntu:20.04 sh -c '
+            apt-get update -qq &&
+            apt-get install -y -qq /d/tetron-systray_*-glibc2.31_amd64.deb &&
+            dpkg -s tetron-systray | grep "^Version:" &&
+            tetron-systray --version'
+
+      - name: Upload legacy .deb
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ env.TAG }}
+          files: |
+            ${{ steps.legacy.outputs.deb }}
+            ${{ steps.legacy.outputs.deb }}.sha256

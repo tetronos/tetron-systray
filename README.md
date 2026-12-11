@@ -136,7 +136,7 @@ sudo install tetron-systray /usr/local/bin/tetron-systray   # overwrite the old 
 tetron-systray install                                        # re-registers the service and restarts it on the new binary
 ```
 
-On older Linux (glibc older than 2.34, such as Ubuntu 20.04 or Debian 11), `tetron-systray-linux-x86_64` and the .deb do not start, because they are built on Ubuntu 22.04. Use `tetron-systray-linux-x86_64-glibc2.31` instead, built on Ubuntu 20.04 from the same source; `install-tetron-suite.sh` picks it automatically on such hosts.
+On older Linux (glibc older than 2.34, such as Ubuntu 20.04 or Debian 11), `tetron-systray-linux-x86_64` and the .deb do not start, because they are built on Ubuntu 22.04. Use `tetron-systray_<version>-1-glibc2.31_amd64.deb` instead (`sudo apt install ./tetron-systray_<version>-1-glibc2.31_amd64.deb`, which also installs the libraries it needs), or the raw `tetron-systray-linux-x86_64-glibc2.31`, which needs `libxdo3`, GTK 3 and an app indicator library already installed. Both are built on Ubuntu 20.04 from the same source; `install-tetron-suite.sh` picks the .deb automatically on such hosts.
 
 `install` is idempotent and safe to run over an already-running instance — it rewrites the unit/plist and explicitly restarts the service, so the new binary takes over immediately.
 
