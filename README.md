@@ -136,6 +136,8 @@ sudo install tetron-systray /usr/local/bin/tetron-systray   # overwrite the old 
 tetron-systray install                                        # re-registers the service and restarts it on the new binary
 ```
 
+On older Linux (glibc older than 2.34, such as Ubuntu 20.04 or Debian 11), `tetron-systray-linux-x86_64` and the .deb do not start, because they are built on Ubuntu 22.04. Use `tetron-systray-linux-x86_64-glibc2.31` instead, built on Ubuntu 20.04 from the same source; `install-tetron-suite.sh` picks it automatically on such hosts.
+
 `install` is idempotent and safe to run over an already-running instance — it rewrites the unit/plist and explicitly restarts the service, so the new binary takes over immediately.
 
 **No required order relative to the `tetron` daemon or `tetron-webui`.** The IPC wire format (`tetron-proto`) is deliberately tolerant of version skew — every message field is `#[serde(default)]`, so an older systray talking to a newer daemon just doesn't see fields it doesn't know about yet, and a newer systray talking to an older daemon sees defaults for anything the daemon hasn't started sending. There is no version handshake and nothing to break by upgrading systray before, after, or independently of the daemon or webui. (This is a different, much more tolerant contract than the mesh peer-to-peer protocol between `tetron` daemons themselves, which is a hard ALPN version gate — see `tetron`'s own `AGENTS.md` if you're wondering why that one *does* need synchronized upgrades and this doesn't.)
