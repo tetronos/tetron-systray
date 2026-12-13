@@ -67,6 +67,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ steps.extract_version.outputs.tag }}
+          make_latest: false
           name: ${{ steps.extract_version.outputs.tag }}
           generate_release_notes: true
           draft: false
@@ -145,6 +146,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ needs.create-release.outputs.tag }}
+          make_latest: false
           files: |
             ${{ matrix.name }}
             ${{ matrix.name }}.sha256
@@ -174,6 +176,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ needs.create-release.outputs.tag }}
+          make_latest: false
           files: |
             ${{ steps.deb.outputs.deb }}
             ${{ steps.deb.outputs.sha256 }}
@@ -227,6 +230,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ needs.create-release.outputs.tag }}
+          make_latest: false
           files: |
             ${{ env.NAME }}
             ${{ env.NAME }}.sha256
@@ -289,6 +293,23 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ env.TAG }}
+          make_latest: false
           files: |
             ${{ steps.legacy.outputs.deb }}
             ${{ steps.legacy.outputs.deb }}.sha256
+
+  # Every step above uploads with make_latest false, so releases/latest keeps
+  # naming the previous release until all assets exist. If a job fails, this one
+  # is skipped: re-run the failed jobs, or `gh release edit vX.Y.Z --latest`.
+  mark-latest:
+    needs: [create-release, build, build-legacy-glibc, package-legacy-deb]
+    if: ${{ !contains(needs.create-release.outputs.tag, '-') }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Mark the release latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.create-release.outputs.tag }}
+        run: gh release edit "$TAG" --latest --repo "$GITHUB_REPOSITORY"
