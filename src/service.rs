@@ -117,6 +117,11 @@ pub fn install(port: u16) -> Result<()> {
 /// Linux and macOS: write and load the unit/plist, then wait for it.
 #[cfg(not(windows))]
 fn unix_install(exe: &str, port: u16) -> Result<()> {
+    // The tray is a per-user service: under sudo its files end up owned by
+    // root, and the next ordinary install can not overwrite them.
+    if std::env::var_os("SUDO_USER").is_some() {
+        anyhow::bail!("run `tetron-systray install` as yourself, without sudo");
+    }
     let port_str = port.to_string();
 
     #[cfg(target_os = "linux")]
@@ -142,15 +147,11 @@ fn unix_install(exe: &str, port: u16) -> Result<()> {
         // under the running process's own executable inode.
         let bundle = bundle_dir()?;
         let bundled_exe = bundle.join("Contents/MacOS/tetron-systray");
-        std::fs::copy(exe, &bundled_exe)
-            .with_context(|| format!("failed to copy binary into {}", bundled_exe.display()))?;
+        replace_file(&bundled_exe, |tmp| std::fs::copy(exe, tmp).map(drop))?;
         let info_plist = include_str!("../contrib/TetronSystray-Info.plist")
             .replace("__VERSION__", env!("CARGO_PKG_VERSION"));
-        std::fs::write(bundle.join("Contents/Info.plist"), info_plist).with_context(|| {
-            format!(
-                "failed to write {}",
-                bundle.join("Contents/Info.plist").display()
-            )
+        replace_file(&bundle.join("Contents/Info.plist"), |tmp| {
+            std::fs::write(tmp, &info_plist)
         })?;
 
         let path = plist_path()?;
@@ -162,8 +163,7 @@ fn unix_install(exe: &str, port: u16) -> Result<()> {
             )
             .replace("/tmp/tetron-systray.log", &log)
             .replace("__TETRON_WEBUI_PORT__", &port_str);
-        std::fs::write(&path, plist)
-            .with_context(|| format!("failed to write {}", path.display()))?;
+        replace_file(&path, |tmp| std::fs::write(tmp, &plist))?;
         run_cmd_quiet("launchctl", &["unload", &path.to_string_lossy()]);
         run_cmd("launchctl", &["load", "-w", &path.to_string_lossy()]);
     }
@@ -180,6 +180,45 @@ fn unix_install(exe: &str, port: u16) -> Result<()> {
             "service was installed but never reported active.\n\
              Check the service logs (journalctl --user -u tetron-systray on Linux, or the log path in the plist on macOS)."
         );
+    }
+}
+
+/// Write a new file beside `dest`, then rename it over `dest`. This needs
+/// write access to the folder only, so it replaces a file another user owns,
+/// never modifies a running executable in place, and is safe when the source
+/// and `dest` are the same file.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn replace_file(
+    dest: &std::path::Path,
+    write: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) -> Result<()> {
+    let mut name = dest.as_os_str().to_owned();
+    name.push(".new");
+    let tmp = PathBuf::from(name);
+    // A leftover from an interrupted install may not be writable.
+    let _ = std::fs::remove_file(&tmp);
+    write(&tmp)
+        .and_then(|()| std::fs::rename(&tmp, dest))
+        .with_context(|| format!("failed to replace {}", dest.display()))
+}
+
+#[cfg(all(test, unix))]
+mod replace_tests {
+    use super::replace_file;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn replaces_a_read_only_file_and_copes_with_source_equal_to_dest() {
+        let dir = std::env::temp_dir().join(format!("tetron-systray-rf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("bin");
+        std::fs::write(&dest, "old").unwrap();
+        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o444)).unwrap();
+        replace_file(&dest, |t| std::fs::write(t, "new")).unwrap();
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "new");
+        replace_file(&dest, |t| std::fs::copy(&dest, t).map(drop)).unwrap();
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "new");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 
